@@ -1,0 +1,45 @@
+schema_version = "1.4"
+
+artifacts = ["/app/lotplan"]
+
+[task]
+name = "afterquery/lotsize-model-repair"
+description = "Repair a buggy capacitated multi-item, multi-period lot-sizing MILP generator -- including its handling of setup/changeover time across consecutive production runs -- so it always returns a physically feasible, cost-minimal production plan, verified against an independently derived optimum."
+authors = [{ name = "Yasharth Singh", email = "singhyasharth@gmail.com" }]
+keywords = ["operations-research", "milp", "lot-sizing", "production-planning", "capacity-constraints"]
+
+[metadata]
+author_name = "Yasharth Singh"
+author_email = "singhyasharth@gmail.com"
+author_organization = "Independent Researcher"
+author_profile = "https://www.linkedin.com/in/singhyasharth"
+conflicts_of_interest = "None"
+domain = "mathematical-sciences"
+field = "operations-research"
+subfield = "capacitated lot-sizing / production planning (MILP)"
+category = "Science"
+subcategory = "Operations Research & Optimization"
+tags = ["operations-research", "milp", "lot-sizing", "production-planning", "optimization"]
+expert_time_estimate_hours = 7
+relevant_experience = "8+ years of professional software engineering across healthcare, insurance, and enterprise systems (LifeCare Alliance, EY, Aflac, IBM), with hands-on work in Python backend development, REST/SOAP API validation, debugging and defect diagnosis, automated and regression testing, and production-readiness/UAT sign-off -- directly applicable to building and independently validating this task's Python verifier, oracle, and feasibility-checker code. Master of Computer Science (Cleveland State University); currently pursuing an Executive PhD in Information Technology (AI focus). No prior specialized background in mathematical-programming/MILP formulation specifically -- the lot-sizing model itself was authored and cross-validated using the differential-testing and defect-diagnosis skills above, not from prior domain expertise in operations research."
+difficulty_explanation = "The package's output looks legitimate on its face: it solves without error and reports an 'optimal' plan. Three things have to be gotten right at once, and the package gets all three wrong. First, the starting-inventory variable is left unconstrained instead of anchored to the input's given value, letting the solver manufacture free stock that was never on hand. Second, the shared per-period capacity constraint omits setup/changeover time entirely, so a plan can pass the model's own check while overflowing real capacity. Third -- and the part that cannot be fixed by pattern-matching the other two -- the package has no notion of setup carryover: the instruction states that a changeover already in progress from the immediately preceding period does not need to be paid for again in machine time, but implementing that correctly requires introducing a new per-period-per-item quantity linked to consecutive production, not simply adding a missing term to an existing row. A solver who patches the capacity constraint by naively charging changeover time on every producing period (matching the setup-cost side, which genuinely is charged every producing period) will still fail on instances built so that the true-optimal plan depends on carryover to fit within capacity at all. This is the kind of formulation work a production-planning or operations-research engineer does when a scheduling system's plans stop matching what the floor can actually execute, and specifically when a naive first fix still doesn't hold up under audit: the model still runs, but it silently assumes a simpler machine-state model than the one the input actually describes."
+solution_explanation = "The reference fix makes three additions to the existing constraint-generation code, without changing the overall solution technique -- the package continues to formulate and solve a MILP with scipy.optimize.milp (HiGHS). It adds the equality constraint pinning each item's starting-inventory variable to the instance's given value. It introduces a new per-period, per-item continuous quantity representing a genuinely new changeover, linked to the existing setup indicator by a single inequality per item/period (the new quantity must be at least the increase in the setup indicator from the previous period to this one, and is driven down to exactly that value because it only ever costs capacity, never helps the objective). It then charges setup/changeover time against capacity using that new quantity instead of the raw setup indicator, so two consecutive producing periods for the same item pay for one changeover, not two, while setup cost itself is unaffected and still charged every producing period. The reference does not claim these are the only defects a solver could find or the only way to express a correct formulation; it establishes one fix that satisfies the contract in instruction.md exactly, and it is validated against a second, independently coded formulation of the same three corrections (tests/oracle.py) that does not share code with either the package under repair or this reference."
+verification_explanation = "The verifier runs in a separate, network-isolated container. Hidden test instances come from two sources: eight are generated deterministically from sealed seeds, independently of anything in the package under repair or the reference fix; two are hand-crafted with deliberately tight per-period capacity so that the true-optimal plan can only fit if setup carryover is applied correctly -- these exist specifically because the eight randomly generated instances, verified empirically during authoring, do not by themselves discriminate a carryover-unaware capacity fix from a correct one. Each returned plan is checked without trusting anything it reports about itself: a feasibility checker recomputes real per-period setup occurrence and genuine new-changeover occurrence from actual production quantities (not the plan's reported 'setup' flags), recomputes the true inventory trajectory from the input's own initial_inventory (not the plan's reported 'ending_inventory'), and recomputes the true objective from those values (not the plan's reported 'objective') -- then checks demand satisfaction, no-backlogging, true capacity usage including changeover time under the carryover rule, and that the reported objective matches the recomputed one. Cost is compared against an independently derived optimum: for small instances (including both hand-crafted ones), an exhaustive brute-force search over setup patterns combined with a continuous LP for production/inventory, with the changeover schedule computed as a deterministic function of each enumerated pattern rather than a free variable; for larger instances, a second, independently structured MILP formulation (different variable ordering, an inequality-pair balance instead of a single equality row, and its own explicit changeover-linking constraint) solved with HiGHS. Neither independent-optimum method shares code with the package under repair or with the reference fix. Tolerances are absolute and fixed relative to the generator's scale (costs in the tens to hundreds, quantities in the tens): 1e-4 for numerical noise in production/negative-value checks, 1e-3 for inventory-balance and capacity-usage slack, 1e-2 for reported-vs-recomputed objective and for cost-vs-independent-optimum comparisons. Both the public module interface and the CLI entrypoint are exercised, along with a determinism check (identical input must yield an identical cost on repeated calls)."
+
+[verifier]
+timeout_sec = 1800.0
+environment_mode = "separate"
+
+[verifier.environment]
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 14400.0
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+network_mode = "public"
